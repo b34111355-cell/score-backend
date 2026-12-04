@@ -12,14 +12,18 @@ app.use(cors(allowedOrigins.length ? { origin: allowedOrigins } : {}));
 app.use(express.json({ limit: '2mb' }));
 
 // ================= 試算表欄位 =================
-// Match_Summary  A~Q：時間 | matchId | 模式 | A隊 | B隊 | 勝方 | A局數 | B局數 |
+// Match_Summary  A~S：時間 | matchId | 模式 | A隊 | B隊 | 勝方 | A局數 | B局數 |
 //                     revision | 強制結束 | 平局 | 每盤局數 | 無占先 | 最後更新 |
-//                     幾盤勝 | 決勝盤 | 各盤比分
+//                     幾盤勝 | 決勝盤 | 各盤比分 | 比賽類型（隊內/對外） | 對手學校
+//                     對外比賽：A 隊一定是我方，B 隊是對手
 // Roster         A~C：姓名 | 年級 | 在隊（是/否，空白視為是）
 // Point_Details  A~Q：時間 | matchId | 模式 | 發球者 | 接發方 | 一發進 | 得分隊 | 結束方式 |
 //                     最後擊球者 | 發球/接發得分 | 拍數 | 網前 | 壓迫者 |
 //                     接發失誤者 | pointId | 破發點 | 結束代碼
-const MS_RANGE = 'Match_Summary!A:Q';
+const MS_RANGE = 'Match_Summary!A:S';
+
+// 後端版本：前端會檢查，版本太舊時不讓使用者記對外比賽（避免被存成隊內比賽）
+const BACKEND_VERSION = 3;
 const ROSTER_RANGE = 'Roster!A:C';
 const PD_RANGE = 'Point_Details!A:Q';
 
@@ -71,7 +75,7 @@ function checkPasscode(req) {
 
 // 健康檢查
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, time: new Date().toISOString() });
+  res.json({ ok: true, version: BACKEND_VERSION, time: new Date().toISOString() });
 });
 
 // ================= 1. 接收比賽資料（整場覆蓋寫入） =================
@@ -158,7 +162,9 @@ async function writeMatch(matchData) {
         now,
         Number(config.setsToWin) || 1,
         config.finalSetFormat === 'super_tb' ? 'super_tb' : 'normal',
-        matchData.setScores || ''
+        matchData.setScores || '',
+        config.matchType === 'external' ? '對外' : '隊內',
+        config.matchType === 'external' ? String(config.opponentSchool || '').slice(0, 40) : ''
       ]]
     },
   });
@@ -245,6 +251,9 @@ app.get('/api/allData', async (req, res) => {
         }
       }
       if (row[16]) m.setScores = row[16];
+      // 舊資料沒有這兩欄，一律當隊內比賽
+      m.matchType = row[17] === '對外' ? 'external' : 'internal';
+      if (m.matchType === 'external') m.opponentSchool = row[18] || '';
       return m;
     });
 
@@ -261,7 +270,7 @@ app.get('/api/allData', async (req, res) => {
       endingCode: row[16] || ''
     }));
 
-    res.json({ ok: true, matches, points, roster });
+    res.json({ ok: true, backendVersion: BACKEND_VERSION, matches, points, roster });
   } catch (err) {
     console.error('讀取失敗:', err.message);
     res.status(500).json({ ok: false, error: '讀取試算表失敗' });
