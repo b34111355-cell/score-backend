@@ -17,20 +17,22 @@ app.use(express.json({ limit: '2mb' }));
 //                     幾盤勝 | 決勝盤 | 各盤比分 | 比賽類型（隊內/對外） | 對手學校
 //                     對外比賽：A 隊一定是我方，B 隊是對手
 // Roster         A~C：姓名 | 年級 | 在隊（是/否，空白視為是）
-// Point_Details  A~Q：時間 | matchId | 模式 | 發球者 | 接發方 | 一發進 | 得分隊 | 結束方式 |
+// Point_Details  A~R：時間 | matchId | 模式 | 發球者 | 接發方 | 一發進 | 得分隊 | 結束方式 |
 //                     最後擊球者 | 發球/接發得分 | 拍數 | 網前 | 壓迫者 |
-//                     接發失誤者 | pointId | 破發點 | 結束代碼
+//                     接發失誤者 | pointId | 破發點 | 結束代碼 | 擊球（正拍/反拍/截擊/高壓，空白=沒記）
 const MS_RANGE = 'Match_Summary!A:S';
 
 // 後端版本：前端會檢查，版本太舊時不讓使用者記對外比賽（避免被存成隊內比賽）
-const BACKEND_VERSION = 3;
+const BACKEND_VERSION = 4; // 4：Point_Details 多了 R 欄「擊球」
 const ROSTER_RANGE = 'Roster!A:C';
-const PD_RANGE = 'Point_Details!A:Q';
+const PD_RANGE = 'Point_Details!A:R';
 
 const TYPE_MAP = {
   ace: 'Ace', df: '雙誤', serve_winner: '發球直得', winner: '製勝分',
   return_winner: '接發製勝', ue: '非受迫失誤', fe: '受迫失誤'
 };
+// 擊球：前端送代碼，試算表存中文比較好讀（前端兩種都讀得懂）
+const STROKE_NAME = { fh: '正拍', bh: '反拍', vo: '截擊', oh: '高壓' };
 const yesNo = v => (v ? '是' : '否');
 const isYesCell = v => v === '是' || v === 'TRUE' || v === true;
 
@@ -193,7 +195,8 @@ async function writeMatch(matchData) {
       p.winnerTeam === 0 ? 'A隊' : 'B隊', TYPE_MAP[p.endingType] || p.endingType,
       config.names[p.endingPlayerIdx] || '未知', isServerWin ? '發球方得分' : '接發方得分',
       '', '', forcerName, // K、L 欄（拍數、網前）已停用，保留空欄讓欄位位置不變
-      receiverErr, p.id || '', yesNo(p.isBP), p.endingType || ''
+      receiverErr, p.id || '', yesNo(p.isBP), p.endingType || '',
+      STROKE_NAME[p.stroke] || ''
     ];
   });
 
@@ -267,7 +270,9 @@ app.get('/api/allData', async (req, res) => {
       id: row[14] || '',
       // 舊資料沒有這欄：回傳 undefined，前端會自己推算
       isBP: row[15] ? row[15] === '是' : undefined,
-      endingCode: row[16] || ''
+      endingCode: row[16] || '',
+      // 舊資料沒有這欄：空白，前端當作沒記正反拍
+      stroke: row[17] || ''
     }));
 
     res.json({ ok: true, backendVersion: BACKEND_VERSION, matches, points, roster });
